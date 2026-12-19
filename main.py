@@ -1,22 +1,184 @@
 import asyncio
+import html
 import logging
 import os
+import sqlite3
+from datetime import datetime
+
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
-from aiogram.utils.keyboard import ReplyKeyboardBuilder
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = 1859707769  # Sizning ID
+DB_PATH = "navbat.db"
 
 bot = Bot(token=TOKEN)
-storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
+dp = Dispatcher(storage=MemoryStorage())
 
-# --- Holatlar (Navbat olish jarayoni) ---
+# ================== MA'LUMOTLAR BAZASI ==================
+def run(query, params=(), fetch=None):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.execute(query, params)
+        conn.commit()
+        if fetch == "all":
+            return cur.fetchall()
+        if fetch == "one":
+            return cur.fetchone()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+def init_db():
+    run("""
+        CREATE TABLE IF NOT EXISTS navbatlar (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            ism TEXT,
+            telefon TEXT,
+            model TEXT,
+            muammo TEXT,
+            vaqt TEXT,
+            kun_raqami INTEGER,
+            holat TEXT DEFAULT 'kutilmoqda',
+            yaratilgan TEXT
+        )
+    """)
+
+STATUS = {
+    "kutilmoqda": "⏳ Kutilmoqda",
+    "tasdiqlangan": "✅ Tasdiqlangan",
+    "bekor": "❌ Bekor qilingan",
+}
+
+def esc(text):
+    return html.escape(str(text))
+
+# ================== TELEFON NARXLARI ==================
+# (model, ekran, batareya, quvvat porti) — narxlar taxminiy, so‘m hisobida
+PHONES = {
+    "Samsung": [
+        ("Galaxy A03", 150000, 60000, 30000),
+        ("Galaxy A04", 160000, 60000, 30000),
+        ("Galaxy A14", 180000, 70000, 30000),
+        ("Galaxy A15", 200000, 70000, 30000),
+        ("Galaxy A24", 230000, 80000, 35000),
+        ("Galaxy A25", 250000, 85000, 35000),
+        ("Galaxy A34", 280000, 90000, 40000),
+        ("Galaxy A35", 300000, 90000, 40000),
+        ("Galaxy A54", 350000, 100000, 40000),
+        ("Galaxy A55", 380000, 100000, 40000),
+        ("Galaxy S20 FE", 400000, 110000, 45000),
+        ("Galaxy S21", 450000, 110000, 45000),
+        ("Galaxy S22", 550000, 120000, 50000),
+        ("Galaxy S23", 700000, 130000, 50000),
+        ("Galaxy S24", 850000, 140000, 55000),
+    ],
+    "Redmi": [
+        ("Redmi 9A", 120000, 55000, 25000),
+        ("Redmi 9C", 130000, 55000, 25000),
+        ("Redmi 10A", 130000, 55000, 25000),
+        ("Redmi 10C", 140000, 60000, 25000),
+        ("Redmi 12C", 150000, 60000, 30000),
+        ("Redmi 13C", 160000, 65000, 30000),
+        ("Redmi 12", 170000, 70000, 30000),
+        ("Redmi 13", 180000, 70000, 30000),
+        ("Redmi 14C", 190000, 70000, 30000),
+        ("Redmi Note 11", 200000, 75000, 30000),
+        ("Redmi Note 12", 230000, 80000, 35000),
+        ("Redmi Note 13", 250000, 85000, 35000),
+        ("Redmi Note 13 Pro", 300000, 90000, 40000),
+        ("Redmi Note 14", 280000, 90000, 35000),
+        ("Redmi Note 14 Pro", 380000, 100000, 40000),
+    ],
+    "Honor": [
+        ("Honor X6", 150000, 60000, 30000),
+        ("Honor X7", 170000, 65000, 30000),
+        ("Honor X8a", 190000, 70000, 30000),
+        ("Honor X9a", 220000, 75000, 35000),
+        ("Honor X9b", 260000, 85000, 35000),
+        ("Honor 90 Lite", 200000, 70000, 30000),
+        ("Honor 90", 280000, 90000, 35000),
+        ("Honor 200", 300000, 90000, 40000),
+        ("Honor 200 Lite", 230000, 80000, 35000),
+        ("Honor Magic5 Lite", 320000, 90000, 40000),
+        ("Honor Magic6 Lite", 340000, 95000, 40000),
+        ("Honor Magic5 Pro", 550000, 120000, 45000),
+        ("Honor Magic6 Pro", 600000, 130000, 45000),
+        ("Honor Magic7 Lite", 400000, 100000, 40000),
+        ("Honor Magic7 Pro", 700000, 140000, 50000),
+    ],
+    "iPhone": [
+        ("iPhone 11", 400000, 120000, 90000),
+        ("iPhone 11 Pro", 600000, 120000, 90000),
+        ("iPhone 12", 500000, 130000, 90000),
+        ("iPhone 12 Pro", 650000, 130000, 90000),
+        ("iPhone 13", 550000, 140000, 100000),
+        ("iPhone 13 Pro", 750000, 140000, 100000),
+        ("iPhone 14", 700000, 150000, 110000),
+        ("iPhone 14 Pro", 1200000, 160000, 110000),
+        ("iPhone 14 Pro Max", 1400000, 170000, 110000),
+        ("iPhone 15", 900000, 160000, 120000),
+        ("iPhone 15 Pro", 1300000, 170000, 120000),
+        ("iPhone 15 Pro Max", 1500000, 180000, 120000),
+        ("iPhone 16", 1000000, 170000, 120000),
+        ("iPhone 16 Pro", 1400000, 180000, 130000),
+        ("iPhone 16 Pro Max", 1600000, 190000, 130000),
+    ],
+}
+BRANDS = list(PHONES.keys())
+
+def price(p):
+    return f"{p:,}".replace(",", " ") + " so‘m"
+
+def brands_kb():
+    kb = InlineKeyboardBuilder()
+    for i, brand in enumerate(BRANDS):
+        kb.button(text=brand, callback_data=f"b_{i}")
+    kb.adjust(2)
+    return kb.as_markup()
+
+def models_kb(bi):
+    kb = InlineKeyboardBuilder()
+    for mi, (name, *_rest) in enumerate(PHONES[BRANDS[bi]]):
+        kb.button(text=name, callback_data=f"m_{bi}_{mi}")
+    kb.button(text="⬅️ Brendlar", callback_data="brands")
+    kb.adjust(3)
+    return kb.as_markup()
+
+# ================== ADMIN KLAVIATURALARI ==================
+def admin_menu_kb():
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📋 Barcha navbatlar", callback_data="adm_all")
+    kb.button(text="⏳ Kutilayotganlar", callback_data="adm_pending")
+    kb.button(text="📊 Statistika", callback_data="adm_stat")
+    kb.adjust(1)
+    return kb.as_markup()
+
+def confirm_kb(navbat_id):
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"confirm_{navbat_id}"),
+        InlineKeyboardButton(text="❌ Bekor qilish", callback_data=f"reject_{navbat_id}"),
+    ]])
+
+# ================== ASOSIY MENYU ==================
+def main_menu():
+    kb = ReplyKeyboardBuilder()
+    kb.button(text="📱 Xizmatlar va Narxlar")
+    kb.button(text="📲 Modellar va narxlar")
+    kb.button(text="📅 Navbat olish")
+    kb.button(text="📍 Manzil va Ish vaqti")
+    kb.button(text="📞 Bog‘lanish")
+    kb.adjust(2)
+    return kb.as_markup(resize_keyboard=True)
+
+# ================== FSM ==================
 class NavbatState(StatesGroup):
     ism = State()
     telefon = State()
@@ -24,25 +186,15 @@ class NavbatState(StatesGroup):
     muammo = State()
     vaqt = State()
 
-# --- Asosiy menyu ---
-def main_menu():
-    kb = ReplyKeyboardBuilder()
-    kb.button(text="📱 Xizmatlar va Narxlar")
-    kb.button(text="📅 Navbat olish")
-    kb.button(text="📍 Manzil va Ish vaqti")
-    kb.button(text="📞 Bog‘lanish")
-    kb.adjust(2)
-    return kb.as_markup(resize_keyboard=True)
-
-# --- /start ---
+# ================== /start ==================
 @dp.message(CommandStart())
 async def start(message: types.Message):
     await message.answer(
         "Assalomu alaykum!\n\nTelefon ustaxonamizning rasmiy botiga xush kelibsiz.\nQanday yordam bera olaman?",
-        reply_markup=main_menu()
+        reply_markup=main_menu(),
     )
 
-# --- Xizmatlar ---
+# ================== Xizmatlar ==================
 @dp.message(F.text == "📱 Xizmatlar va Narxlar")
 async def services(message: types.Message):
     text = (
@@ -57,7 +209,46 @@ async def services(message: types.Message):
     )
     await message.answer(text, parse_mode="HTML")
 
-# --- Manzil ---
+# ================== Modellar va narxlar ==================
+@dp.message(F.text == "📲 Modellar va narxlar")
+async def models_start(message: types.Message):
+    await message.answer("Telefon brendini tanlang:", reply_markup=brands_kb())
+
+@dp.callback_query(F.data == "brands")
+async def back_to_brands(callback: types.CallbackQuery):
+    await callback.message.edit_text("Telefon brendini tanlang:", reply_markup=brands_kb())
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("b_"))
+async def show_models(callback: types.CallbackQuery):
+    bi = int(callback.data.split("_")[1])
+    await callback.message.edit_text(
+        f"<b>{BRANDS[bi]}</b> modelini tanlang:",
+        parse_mode="HTML",
+        reply_markup=models_kb(bi),
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("m_"))
+async def show_prices(callback: types.CallbackQuery):
+    _, bi, mi = callback.data.split("_")
+    bi, mi = int(bi), int(mi)
+    brand = BRANDS[bi]
+    name, screen, battery, port = PHONES[brand][mi]
+
+    text = (
+        f"📱 <b>{esc(name)}</b>\n\n"
+        f"🖥 Ekran almashtirish: {price(screen)}\n"
+        f"🔋 Batareya almashtirish: {price(battery)}\n"
+        f"🔌 Quvvat porti: {price(port)}\n\n"
+        "<i>Narxlar taxminiy. Aniq narx diagnostikadan keyin aytiladi.</i>"
+    )
+    kb = InlineKeyboardBuilder()
+    kb.button(text="⬅️ Modellar", callback_data=f"b_{bi}")
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.as_markup())
+    await callback.answer()
+
+# ================== Manzil ==================
 @dp.message(F.text == "📍 Manzil va Ish vaqti")
 async def location(message: types.Message):
     text = (
@@ -69,12 +260,12 @@ async def location(message: types.Message):
     )
     await message.answer(text, parse_mode="HTML")
 
-# --- Bog'lanish ---
+# ================== Bog'lanish ==================
 @dp.message(F.text == "📞 Bog‘lanish")
 async def contact(message: types.Message):
     await message.answer("📞 Telefon: +998 91 699 57 79\n💬 Yoki shu bot orqali yozishingiz mumkin.")
 
-# --- Navbat olishni boshlash ---
+# ================== Navbat olish ==================
 @dp.message(F.text == "📅 Navbat olish")
 async def start_navbat(message: types.Message, state: FSMContext):
     await message.answer("Navbat olish uchun ismingizni yozing:", reply_markup=types.ReplyKeyboardRemove())
@@ -109,57 +300,155 @@ async def get_vaqt(message: types.Message, state: FSMContext):
     await state.update_data(vaqt=message.text)
     data = await state.get_data()
 
+    # Bazaga saqlash: umumiy ID (#) va bugungi tartib raqami
+    today_count = run(
+        "SELECT COUNT(*) AS n FROM navbatlar WHERE date(yaratilgan) = date('now','localtime')",
+        fetch="one",
+    )["n"]
+    navbat_id = run(
+        """INSERT INTO navbatlar
+           (user_id, ism, telefon, model, muammo, vaqt, kun_raqami, yaratilgan)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            message.from_user.id, data["ism"], data["telefon"], data["model"],
+            data["muammo"], data["vaqt"], today_count + 1,
+            datetime.now().strftime("%Y-%m-%d %H:%M"),
+        ),
+    )
+
     # Mijozga tasdiqlash
     text = (
         "✅ <b>Navbat so‘rovi qabul qilindi!</b>\n\n"
-        f"👤 Ism: {data['ism']}\n"
-        f"📞 Telefon: {data['telefon']}\n"
-        f"📱 Model: {data['model']}\n"
-        f"🔧 Muammo: {data['muammo']}\n"
-        f"📅 Vaqt: {data['vaqt']}\n\n"
+        f"🔢 Navbat raqami: <b>#{navbat_id}</b>\n"
+        f"👤 Ism: {esc(data['ism'])}\n"
+        f"📞 Telefon: {esc(data['telefon'])}\n"
+        f"📱 Model: {esc(data['model'])}\n"
+        f"🔧 Muammo: {esc(data['muammo'])}\n"
+        f"📅 Vaqt: {esc(data['vaqt'])}\n\n"
         "Tez orada usta siz bilan bog‘lanadi."
     )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu())
 
-    # Ustaga xabar
+    # Adminga xabar
     admin_text = (
         "🆕 <b>Yangi navbat so‘rovi!</b>\n\n"
-        f"👤 Ism: {data['ism']}\n"
-        f"📞 Telefon: {data['telefon']}\n"
-        f"📱 Model: {data['model']}\n"
-        f"🔧 Muammo: {data['muammo']}\n"
-        f"📅 Vaqt: {data['vaqt']}\n"
+        f"🔢 Navbat: #{navbat_id} (bugun: #{today_count + 1})\n"
+        f"👤 Ism: {esc(data['ism'])}\n"
+        f"📞 Telefon: {esc(data['telefon'])}\n"
+        f"📱 Model: {esc(data['model'])}\n"
+        f"🔧 Muammo: {esc(data['muammo'])}\n"
+        f"📅 Vaqt: {esc(data['vaqt'])}\n"
         f"🆔 Mijoz ID: {message.from_user.id}"
     )
-
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"confirm_{message.from_user.id}"),
-            InlineKeyboardButton(text="❌ Bekor qilish", callback_data=f"reject_{message.from_user.id}")
-        ]
-    ])
-
-    await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML", reply_markup=keyboard)
+    await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML", reply_markup=confirm_kb(navbat_id))
     await state.clear()
 
-# --- Admin tugmalari ---
+# ================== ADMIN PANEL ==================
+@dp.message(Command("admin"))
+async def admin_panel(message: types.Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+    await message.answer("🛠 <b>Admin panel</b>", parse_mode="HTML", reply_markup=admin_menu_kb())
+
+def format_row(r):
+    return (
+        f"<b>#{r['id']}</b> (bugun #{r['kun_raqami']}) | {r['yaratilgan']}\n"
+        f"👤 {esc(r['ism'])} | 📞 {esc(r['telefon'])}\n"
+        f"📱 {esc(r['model'])} | {STATUS.get(r['holat'], r['holat'])}"
+    )
+
+@dp.callback_query(F.data == "adm_all")
+async def adm_all(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    rows = run("SELECT * FROM navbatlar ORDER BY id DESC LIMIT 20", fetch="all")
+    if not rows:
+        text = "Hali navbatlar yo‘q."
+    else:
+        text = "📋 <b>Oxirgi 20 ta navbat:</b>\n\n" + "\n\n".join(format_row(r) for r in rows)
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_menu_kb())
+    await callback.answer()
+
+@dp.callback_query(F.data == "adm_pending")
+async def adm_pending(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    rows = run("SELECT * FROM navbatlar WHERE holat = 'kutilmoqda' ORDER BY id", fetch="all")
+    if not rows:
+        await callback.message.answer("✅ Kutilayotgan navbat yo‘q.")
+    for r in rows:
+        await callback.message.answer(
+            "⏳ <b>Kutilayotgan navbat</b>\n\n" + format_row(r),
+            parse_mode="HTML",
+            reply_markup=confirm_kb(r["id"]),
+        )
+    await callback.answer()
+
+@dp.callback_query(F.data == "adm_stat")
+async def adm_stat(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    total = run("SELECT COUNT(*) AS n FROM navbatlar", fetch="one")["n"]
+    today = run("SELECT COUNT(*) AS n FROM navbatlar WHERE date(yaratilgan)=date('now','localtime')", fetch="one")["n"]
+    pending = run("SELECT COUNT(*) AS n FROM navbatlar WHERE holat='kutilmoqda'", fetch="one")["n"]
+    done = run("SELECT COUNT(*) AS n FROM navbatlar WHERE holat='tasdiqlangan'", fetch="one")["n"]
+    cancelled = run("SELECT COUNT(*) AS n FROM navbatlar WHERE holat='bekor'", fetch="one")["n"]
+    text = (
+        "📊 <b>Statistika</b>\n\n"
+        f"Jami navbatlar: {total}\n"
+        f"Bugungi navbatlar: {today}\n"
+        f"⏳ Kutilmoqda: {pending}\n"
+        f"✅ Tasdiqlangan: {done}\n"
+        f"❌ Bekor qilingan: {cancelled}"
+    )
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_menu_kb())
+    await callback.answer()
+
+# ================== Admin tugmalari: tasdiqlash / bekor ==================
 @dp.callback_query(F.data.startswith("confirm_"))
 async def confirm_navbat(callback: types.CallbackQuery):
-    user_id = int(callback.data.split("_")[1])
-    await callback.message.edit_text(callback.message.text + "\n\n✅ <b>Tasdiqlandi</b>", parse_mode="HTML")
-    await bot.send_message(user_id, "✅ Sizning navbatingiz <b>tasdiqlandi</b>!\nKutib qolamiz.", parse_mode="HTML")
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    navbat_id = int(callback.data.split("_")[1])
+    row = run("SELECT * FROM navbatlar WHERE id = ?", (navbat_id,), fetch="one")
+    if not row:
+        return await callback.answer("Topilmadi", show_alert=True)
+
+    run("UPDATE navbatlar SET holat = 'tasdiqlangan' WHERE id = ?", (navbat_id,))
+    await callback.message.edit_text(
+        callback.message.html_text + "\n\n✅ <b>Tasdiqlandi</b>", parse_mode="HTML"
+    )
+    await bot.send_message(
+        row["user_id"],
+        f"✅ Sizning navbatingiz <b>#{navbat_id}</b> tasdiqlandi!\nKutib qolamiz.",
+        parse_mode="HTML",
+    )
     await callback.answer("Tasdiqlandi")
 
 @dp.callback_query(F.data.startswith("reject_"))
 async def reject_navbat(callback: types.CallbackQuery):
-    user_id = int(callback.data.split("_")[1])
-    await callback.message.edit_text(callback.message.text + "\n\n❌ <b>Bekor qilindi</b>", parse_mode="HTML")
-    await bot.send_message(user_id, "❌ Afsuski, tanlagan vaqtingiz band.\nBoshqa vaqtga navbat oling.", parse_mode="HTML")
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    navbat_id = int(callback.data.split("_")[1])
+    row = run("SELECT * FROM navbatlar WHERE id = ?", (navbat_id,), fetch="one")
+    if not row:
+        return await callback.answer("Topilmadi", show_alert=True)
+
+    run("UPDATE navbatlar SET holat = 'bekor' WHERE id = ?", (navbat_id,))
+    await callback.message.edit_text(
+        callback.message.html_text + "\n\n❌ <b>Bekor qilindi</b>", parse_mode="HTML"
+    )
+    await bot.send_message(
+        row["user_id"],
+        f"❌ Afsuski, <b>#{navbat_id}</b> raqamli navbat bekor qilindi.\nBoshqa vaqtga navbat oling.",
+        parse_mode="HTML",
+    )
     await callback.answer("Bekor qilindi")
 
-# --- Ishga tushirish ---
+# ================== Ishga tushirish ==================
 async def main():
     logging.basicConfig(level=logging.INFO)
+    init_db()
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
