@@ -12,15 +12,37 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    FSInputFile,
+    BufferedInputFile,
+)
 from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = 1859707769  # Sizning ID
 DB_PATH = os.getenv("DB_PATH", "navbat.db")
+LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
+
+# ================== USTA MA'LUMOTLARI ==================
+# Quyidagi qiymatlarni o‘zingiznikiga almashtiring
+USTA_ISM = "Usta ismi"                       # Masalan: Alisher Karimov
+USTA_STAJ = "5 yil"                          # Masalan: 5 yil
+USTA_TELEFON = "+998 91 699 57 79"
+USTA_TELEGRAM_NAME = "@username"             # Ko‘rinadigan nom
+USTA_TELEGRAM = "https://t.me/username"      # To‘liq havola
+USTA_MUTAXASSISLIK = [
+    "iPhone va Samsung ekran almashtirish",
+    "Batareya va quvvat porti ta’mirlash",
+    "Kamera ta’mirlash",
+    "Dasturiy (soft) muammolarni tuzatish",
+    "Bepul diagnostika",
+]
+USTA_IZOH = "Har bir ta’mirlash sifat kafolati bilan bajariladi."
 
 # ================== MA'LUMOTLAR BAZASI ==================
 def run(query, params=(), fetch=None):
@@ -284,10 +306,25 @@ async def location(message: types.Message):
     )
     await message.answer(text, parse_mode="HTML")
 
-# ================== Bog'lanish ==================
+# ================== Bog'lanish (usta haqida + logo) ==================
 @dp.message(F.text == "📞 Bog‘lanish")
 async def contact(message: types.Message):
-    await message.answer("📞 Telefon: +998 91 699 57 79\n💬 Yoki shu bot orqali yozishingiz mumkin.")
+    xizmatlar = "\n".join(f"• {esc(x)}" for x in USTA_MUTAXASSISLIK)
+    text = (
+        "👨‍🔧 <b>Usta haqida:</b>\n\n"
+        f"👤 Ism: <b>{esc(USTA_ISM)}</b>\n"
+        f"🏅 Ish staji: <b>{esc(USTA_STAJ)}</b>\n\n"
+        f"🛠 <b>Xizmatlar:</b>\n{xizmatlar}\n\n"
+        f"{esc(USTA_IZOH)}\n\n"
+        f"📞 Telefon: {esc(USTA_TELEFON)}\n"
+        f"✈️ Telegram: <a href=\"{USTA_TELEGRAM}\">{esc(USTA_TELEGRAM_NAME)}</a>\n\n"
+        "💬 Yoki shu bot orqali navbat oling."
+    )
+    await message.answer_photo(
+        FSInputFile(LOGO_PATH),
+        caption=text,
+        parse_mode="HTML",
+    )
 
 # ================== Navbat olish ==================
 @dp.message(F.text == "📅 Navbat olish")
@@ -449,11 +486,11 @@ async def adm_export(callback: types.CallbackQuery):
                          r["muammo"], r["vaqt"], STATUS.get(r["holat"], r["holat"]),
                          r["yaratilgan"], r["user_id"]])
 
-    # utf-8-sig: Excel o'zbek harflarini to'g'ri ochadi
+    # utf-8-sig: Excel o‘zbek harflarini to‘g‘ri ochadi
     data = out.getvalue().encode("utf-8-sig")
     filename = f"navbatlar_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
     await callback.message.answer_document(
-        types.BufferedInputFile(data, filename=filename),
+        BufferedInputFile(data, filename=filename),
         caption=f"📤 Navbatlar eksporti: {len(rows)} ta yozuv",
         reply_markup=admin_back_kb(),
     )
