@@ -1,5 +1,7 @@
 import asyncio
+import csv
 import html
+import io
 import logging
 import os
 import sqlite3
@@ -15,7 +17,7 @@ from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = 1859707769  # Sizning ID
-DB_PATH = "navbat.db"
+DB_PATH = os.getenv("DB_PATH", "navbat.db")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -137,20 +139,29 @@ BRANDS = list(PHONES.keys())
 def price(p):
     return f"{p:,}".replace(",", " ") + " so‘m"
 
+def home_row(callback_data="home_user"):
+    return [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data=callback_data)]
+
 def brands_kb():
     kb = InlineKeyboardBuilder()
     for i, brand in enumerate(BRANDS):
         kb.button(text=brand, callback_data=f"b_{i}")
     kb.adjust(2)
-    return kb.as_markup()
+    markup = kb.as_markup()
+    markup.inline_keyboard.append(home_row())
+    return markup
 
 def models_kb(bi):
     kb = InlineKeyboardBuilder()
     for mi, (name, *_rest) in enumerate(PHONES[BRANDS[bi]]):
         kb.button(text=name, callback_data=f"m_{bi}_{mi}")
-    kb.button(text="⬅️ Brendlar", callback_data="brands")
     kb.adjust(3)
-    return kb.as_markup()
+    markup = kb.as_markup()
+    markup.inline_keyboard.append([
+        InlineKeyboardButton(text="⬅️ Brendlar", callback_data="brands"),
+        InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="home_user"),
+    ])
+    return markup
 
 # ================== ADMIN KLAVIATURALARI ==================
 def admin_menu_kb():
@@ -158,8 +169,14 @@ def admin_menu_kb():
     kb.button(text="📋 Barcha navbatlar", callback_data="adm_all")
     kb.button(text="⏳ Kutilayotganlar", callback_data="adm_pending")
     kb.button(text="📊 Statistika", callback_data="adm_stat")
+    kb.button(text="📤 Export (CSV)", callback_data="adm_export")
     kb.adjust(1)
     return kb.as_markup()
+
+def admin_back_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🏠 Admin bosh menyu", callback_data="adm_home")
+    ]])
 
 def confirm_kb(navbat_id):
     return InlineKeyboardMarkup(inline_keyboard=[[
@@ -214,6 +231,11 @@ async def services(message: types.Message):
 async def models_start(message: types.Message):
     await message.answer("Telefon brendini tanlang:", reply_markup=brands_kb())
 
+@dp.callback_query(F.data == "home_user")
+async def home_user(callback: types.CallbackQuery):
+    await callback.message.answer("🏠 Bosh menyu:", reply_markup=main_menu())
+    await callback.answer()
+
 @dp.callback_query(F.data == "brands")
 async def back_to_brands(callback: types.CallbackQuery):
     await callback.message.edit_text("Telefon brendini tanlang:", reply_markup=brands_kb())
@@ -245,6 +267,8 @@ async def show_prices(callback: types.CallbackQuery):
     )
     kb = InlineKeyboardBuilder()
     kb.button(text="⬅️ Modellar", callback_data=f"b_{bi}")
+    kb.button(text="🏠 Bosh menyu", callback_data="home_user")
+    kb.adjust(2)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.as_markup())
     await callback.answer()
 
@@ -300,7 +324,6 @@ async def get_vaqt(message: types.Message, state: FSMContext):
     await state.update_data(vaqt=message.text)
     data = await state.get_data()
 
-    # Bazaga saqlash: umumiy ID (#) va bugungi tartib raqami
     today_count = run(
         "SELECT COUNT(*) AS n FROM navbatlar WHERE date(yaratilgan) = date('now','localtime')",
         fetch="one",
@@ -316,7 +339,6 @@ async def get_vaqt(message: types.Message, state: FSMContext):
         ),
     )
 
-    # Mijozga tasdiqlash
     text = (
         "✅ <b>Navbat so‘rovi qabul qilindi!</b>\n\n"
         f"🔢 Navbat raqami: <b>#{navbat_id}</b>\n"
@@ -329,7 +351,6 @@ async def get_vaqt(message: types.Message, state: FSMContext):
     )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu())
 
-    # Adminga xabar
     admin_text = (
         "🆕 <b>Yangi navbat so‘rovi!</b>\n\n"
         f"🔢 Navbat: #{navbat_id} (bugun: #{today_count + 1})\n"
@@ -350,6 +371,13 @@ async def admin_panel(message: types.Message):
         return
     await message.answer("🛠 <b>Admin panel</b>", parse_mode="HTML", reply_markup=admin_menu_kb())
 
+@dp.callback_query(F.data == "adm_home")
+async def adm_home(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    await callback.message.answer("🛠 <b>Admin panel</b>", parse_mode="HTML", reply_markup=admin_menu_kb())
+    await callback.answer()
+
 def format_row(r):
     return (
         f"<b>#{r['id']}</b> (bugun #{r['kun_raqami']}) | {r['yaratilgan']}\n"
@@ -366,7 +394,7 @@ async def adm_all(callback: types.CallbackQuery):
         text = "Hali navbatlar yo‘q."
     else:
         text = "📋 <b>Oxirgi 20 ta navbat:</b>\n\n" + "\n\n".join(format_row(r) for r in rows)
-    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_menu_kb())
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_back_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "adm_pending")
@@ -375,13 +403,15 @@ async def adm_pending(callback: types.CallbackQuery):
         return await callback.answer()
     rows = run("SELECT * FROM navbatlar WHERE holat = 'kutilmoqda' ORDER BY id", fetch="all")
     if not rows:
-        await callback.message.answer("✅ Kutilayotgan navbat yo‘q.")
+        await callback.message.answer("✅ Kutilayotgan navbat yo‘q.", reply_markup=admin_back_kb())
     for r in rows:
         await callback.message.answer(
             "⏳ <b>Kutilayotgan navbat</b>\n\n" + format_row(r),
             parse_mode="HTML",
             reply_markup=confirm_kb(r["id"]),
         )
+    if rows:
+        await callback.message.answer("⬆️ Yuqoridagilar kutilayotgan navbatlar.", reply_markup=admin_back_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "adm_stat")
@@ -401,7 +431,32 @@ async def adm_stat(callback: types.CallbackQuery):
         f"✅ Tasdiqlangan: {done}\n"
         f"❌ Bekor qilingan: {cancelled}"
     )
-    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_menu_kb())
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=admin_back_kb())
+    await callback.answer()
+
+@dp.callback_query(F.data == "adm_export")
+async def adm_export(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return await callback.answer()
+    rows = run("SELECT * FROM navbatlar ORDER BY id", fetch="all")
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["ID", "Bugungi_raqam", "Ism", "Telefon", "Model", "Muammo",
+                     "Vaqt", "Holat", "Yaratilgan", "Mijoz_ID"])
+    for r in rows:
+        writer.writerow([r["id"], r["kun_raqami"], r["ism"], r["telefon"], r["model"],
+                         r["muammo"], r["vaqt"], STATUS.get(r["holat"], r["holat"]),
+                         r["yaratilgan"], r["user_id"]])
+
+    # utf-8-sig: Excel o'zbek harflarini to'g'ri ochadi
+    data = out.getvalue().encode("utf-8-sig")
+    filename = f"navbatlar_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+    await callback.message.answer_document(
+        types.BufferedInputFile(data, filename=filename),
+        caption=f"📤 Navbatlar eksporti: {len(rows)} ta yozuv",
+        reply_markup=admin_back_kb(),
+    )
     await callback.answer()
 
 # ================== Admin tugmalari: tasdiqlash / bekor ==================
