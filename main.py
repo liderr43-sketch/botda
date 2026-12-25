@@ -210,14 +210,15 @@ def confirm_kb(navbat_id):
 
 # ================== ASOSIY MENYU ==================
 def main_menu():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="📝 Navbatga yozilish"), KeyboardButton(text="📋 Mening navbatim")],
-            [KeyboardButton(text="❌ Navbatdan chiqish"), KeyboardButton(text="👤 Profil")],
-            [KeyboardButton(text="🛠 Xizmatlar va to'lov"), KeyboardButton(text="ℹ️ Ustaxona haqida")],
-            [KeyboardButton(text="🎮 Meva o'yini", web_app=WebAppInfo(url=GAME_URL))],
-        ],
-        resize_keyboard=True,
+    kb = ReplyKeyboardBuilder()
+    kb.button(text="📱 Xizmatlar va Narxlar")
+    kb.button(text="📲 Modellar va narxlar")
+    kb.button(text="📅 Navbat olish")
+    kb.button(text="📍 Manzil va Ish vaqti")
+    kb.button(text="📞 Bog‘lanish")
+    kb.button(text="🎮 O‘yin o‘ynash")
+    kb.adjust(2)
+    return kb.as_markup(resize_keyboard=True)
     )
 
 # ================== FSM ==================
