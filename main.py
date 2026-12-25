@@ -17,6 +17,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     FSInputFile,
     BufferedInputFile,
+    WebAppInfo,
 )
 from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 
@@ -24,6 +25,7 @@ TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = 1859707769  # Sizning ID
 DB_PATH = os.getenv("DB_PATH", "navbat.db")
 LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
+GAME_URL = "https://mevalarni-ushla.vercel.app/"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -288,12 +290,20 @@ async def show_prices(callback: types.CallbackQuery):
         f"🔌 Quvvat porti: {price(port)}\n\n"
         "<i>Narxlar taxminiy. Aniq narx diagnostikadan keyin aytiladi.</i>"
     )
+# ================== O'yin o'ynash ==================
+@dp.message(F.text == "🎮 O‘yin o‘ynash")
+async def game_section(message: types.Message):
     kb = InlineKeyboardBuilder()
-    kb.button(text="⬅️ Modellar", callback_data=f"b_{bi}")
+    kb.button(text="▶️ O‘yinni boshlash", web_app=WebAppInfo(url=GAME_URL))
     kb.button(text="🏠 Bosh menyu", callback_data="home_user")
-    kb.adjust(2)
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb.as_markup())
-    await callback.answer()
+    kb.adjust(1)
+    await message.answer(
+        "🎮 <b>Mevalarni ushla</b> o‘yini\n\n"
+        "Quyidagi tugmani bosib o‘yinni boshlang. "
+        "O‘yin Telegram ichida ochiladi.",
+        parse_mode="HTML",
+        reply_markup=kb.as_markup(),
+    )
 
 # ================== Manzil ==================
 @dp.message(F.text == "📍 Manzil va Ish vaqti")
